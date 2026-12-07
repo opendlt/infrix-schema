@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"time"
 )
 
@@ -439,6 +440,11 @@ type EvidenceBundle struct {
 	// a plugin's behaviour changes its descriptor's hash flips, which
 	// surfaces here as a different ImplementationHash entry.
 	PluginVersions []PluginVersionEntry `json:"pluginVersions,omitempty"`
+
+	// Redaction is the manifest of a bundle redacted for a disclosure tier (redaction.go; brief 2c-28dc): the tier and each member it
+	// withholds, with the withheld member's sealed digest under rule 3. Nil on a bundle as sealed. Outside BundleHash: a rule-3 bundle
+	// recomputes to the same hash whichever members it withholds, and a verifier reports each withheld member as not checked.
+	Redaction *RedactionManifest `json:"redaction,omitempty"`
 }
 
 // ComputeBundleHash computes the SHA256 hash of the bundle's immutable
@@ -481,68 +487,16 @@ func (b *EvidenceBundle) ComputeBundleHash() ([32]byte, error) {
 	// State root.
 	h.Write(b.StateRoot[:])
 
-	// Policy decisions (deterministic: marshal to JSON).
-	if len(b.PolicyDecisions) > 0 {
-		data, err := json.Marshal(b.PolicyDecisions)
-		if err != nil {
-			return [32]byte{}, fmt.Errorf("ComputeBundleHash: marshal PolicyDecisions for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
-		}
-		h.Write(data)
+	// The members (brief 2c-28dc): under rule 3 each through its own digest (redaction.go), so a bundle redacted for a disclosure tier
+	// recomputes from the digests it carries for the members it withholds; under rules 0 and 2 each member's JSON, as they were sealed.
+	var memberErr error
+	if b.BundleHashRule == BundleHashRuleMemberDigests {
+		memberErr = b.writeMemberDigests(h)
+	} else {
+		memberErr = b.writeMemberSections(h)
 	}
-
-	// Approval evidence.
-	if len(b.ApprovalEvidence) > 0 {
-		data, err := json.Marshal(b.ApprovalEvidence)
-		if err != nil {
-			return [32]byte{}, fmt.Errorf("ComputeBundleHash: marshal ApprovalEvidence for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
-		}
-		h.Write(data)
-	}
-
-	// Trust assumptions.
-	if len(b.TrustAssumptions) > 0 {
-		data, err := json.Marshal(b.TrustAssumptions)
-		if err != nil {
-			return [32]byte{}, fmt.Errorf("ComputeBundleHash: marshal TrustAssumptions for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
-		}
-		h.Write(data)
-	}
-
-	// External proofs.
-	if len(b.ExternalProofs) > 0 {
-		data, err := json.Marshal(b.ExternalProofs)
-		if err != nil {
-			return [32]byte{}, fmt.Errorf("ComputeBundleHash: marshal ExternalProofs for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
-		}
-		h.Write(data)
-	}
-
-	// Drift analysis.
-	if b.DriftAnalysis != nil {
-		data, err := json.Marshal(b.DriftAnalysis)
-		if err != nil {
-			return [32]byte{}, fmt.Errorf("ComputeBundleHash: marshal DriftAnalysis for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
-		}
-		h.Write(data)
-	}
-
-	// Step outcomes.
-	if len(b.StepOutcomes) > 0 {
-		data, err := json.Marshal(b.StepOutcomes)
-		if err != nil {
-			return [32]byte{}, fmt.Errorf("ComputeBundleHash: marshal StepOutcomes for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
-		}
-		h.Write(data)
-	}
-
-	// Policy evaluations (brief 28bi): tagged, so their bytes can never be read as another section's.
-	if len(b.PolicyEvaluations) > 0 {
-		data, err := json.Marshal(b.PolicyEvaluations)
-		if err != nil {
-			return [32]byte{}, fmt.Errorf("ComputeBundleHash: marshal PolicyEvaluations for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
-		}
-		h.Write([]byte("policyEvaluations"))
-		h.Write(data)
+	if memberErr != nil {
+		return [32]byte{}, memberErr
 	}
 
 	// The sealed digests (brief 28cd, L3124). The outcome digest is what a portable package's OutcomeDigest is bound to and what the
@@ -553,7 +507,7 @@ func (b *EvidenceBundle) ComputeBundleHash() ([32]byte, error) {
 	// relabelled legacy recomputes to another hash. A legacy bundle keeps the rule it was anchored under: its anchor candidate, written only
 	// when non-zero, and none of the others.
 	switch b.BundleHashRule {
-	case BundleHashRuleSealedDigests:
+	case BundleHashRuleSealedDigests, BundleHashRuleMemberDigests:
 		var rule [8]byte
 		binary.BigEndian.PutUint64(rule[:], uint64(b.BundleHashRule))
 		h.Write([]byte("bundleHashRule"))
@@ -587,18 +541,23 @@ func (b *EvidenceBundle) ComputeBundleHash() ([32]byte, error) {
 //   - BundleHashRuleLegacy: a bundle sealed before the rule was named. Its hash covers the anchor candidate digest when non-zero and
 //     NOT the outcome digest, the plan content hash, the sealed block height or a zero anchor candidate; it is kept so that a bundle
 //     already anchored on Accumulate still recomputes to its anchored hash, and a verifier reports what it leaves unsealed.
-//   - BundleHashRuleSealedDigests: the rule Finalize seals every bundle under; it covers the rule number, the outcome digest, the anchor
+//   - BundleHashRuleSealedDigests: the rule Finalize sealed every bundle under until rule 3; it covers the rule number, the outcome digest, the anchor
 //     candidate digest, the plan content hash and the sealed block height, each under its own tag, zero included.
+//   - BundleHashRuleMemberDigests: the rule Finalize seals every bundle under since brief 2c-28dc; rule 2's sealed digests, with every
+//     member written through its digest (MemberDigest), present or not, so a redacted bundle recomputes from the digests it carries.
 const (
 	BundleHashRuleLegacy        = 0
 	BundleHashRuleSealedDigests = 2
-	CurrentBundleHashRule       = BundleHashRuleSealedDigests
+	// BundleHashRuleMemberDigests (brief 2c-28dc) seals what rule 2 seals, with each member written as its own digest (redaction.go), so a
+	// bundle redacted for a disclosure tier carries the digests of the members it withholds and still recomputes to its hash.
+	BundleHashRuleMemberDigests = 3
+	CurrentBundleHashRule       = BundleHashRuleMemberDigests
 )
 
 // BundleHashCoversSealedDigests reports whether b's BundleHash covers its outcome digest, anchor candidate digest, plan content hash and
 // sealed block height; false for a legacy bundle, whose outcome digest a verifier must not report as sealed.
 func (b *EvidenceBundle) BundleHashCoversSealedDigests() bool {
-	return b.BundleHashRule == BundleHashRuleSealedDigests
+	return b.BundleHashRule == BundleHashRuleSealedDigests || b.BundleHashRule == BundleHashRuleMemberDigests
 }
 
 // SetAnchorCandidate stamps the anchor candidate digest the bundle
@@ -682,3 +641,72 @@ func (b *EvidenceBundle) Finalize() error {
 // that pkg/evidence can stamp the Type field without importing
 // pkg/objects (which would create an import cycle via pkg/workflow).
 const TypeEvidenceBundleObject = "evidence_bundle"
+
+// writeMemberSections writes the members of a bundle sealed under rule 0 or 2: each member's JSON, written only when the member is present,
+// exactly as those rules sealed them (kept so every bundle sealed under them recomputes to its hash).
+func (b *EvidenceBundle) writeMemberSections(h hash.Hash) error {
+	// Policy decisions (deterministic: marshal to JSON).
+	if len(b.PolicyDecisions) > 0 {
+		data, err := json.Marshal(b.PolicyDecisions)
+		if err != nil {
+			return fmt.Errorf("ComputeBundleHash: marshal PolicyDecisions for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
+		}
+		h.Write(data)
+	}
+
+	// Approval evidence.
+	if len(b.ApprovalEvidence) > 0 {
+		data, err := json.Marshal(b.ApprovalEvidence)
+		if err != nil {
+			return fmt.Errorf("ComputeBundleHash: marshal ApprovalEvidence for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
+		}
+		h.Write(data)
+	}
+
+	// Trust assumptions.
+	if len(b.TrustAssumptions) > 0 {
+		data, err := json.Marshal(b.TrustAssumptions)
+		if err != nil {
+			return fmt.Errorf("ComputeBundleHash: marshal TrustAssumptions for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
+		}
+		h.Write(data)
+	}
+
+	// External proofs.
+	if len(b.ExternalProofs) > 0 {
+		data, err := json.Marshal(b.ExternalProofs)
+		if err != nil {
+			return fmt.Errorf("ComputeBundleHash: marshal ExternalProofs for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
+		}
+		h.Write(data)
+	}
+
+	// Drift analysis.
+	if b.DriftAnalysis != nil {
+		data, err := json.Marshal(b.DriftAnalysis)
+		if err != nil {
+			return fmt.Errorf("ComputeBundleHash: marshal DriftAnalysis for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
+		}
+		h.Write(data)
+	}
+
+	// Step outcomes.
+	if len(b.StepOutcomes) > 0 {
+		data, err := json.Marshal(b.StepOutcomes)
+		if err != nil {
+			return fmt.Errorf("ComputeBundleHash: marshal StepOutcomes for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
+		}
+		h.Write(data)
+	}
+
+	// Policy evaluations (brief 28bi): tagged, so their bytes can never be read as another section's.
+	if len(b.PolicyEvaluations) > 0 {
+		data, err := json.Marshal(b.PolicyEvaluations)
+		if err != nil {
+			return fmt.Errorf("ComputeBundleHash: marshal PolicyEvaluations for bundle intent=%s plan=%s: %w", b.IntentID, b.PlanID, err)
+		}
+		h.Write([]byte("policyEvaluations"))
+		h.Write(data)
+	}
+	return nil
+}
