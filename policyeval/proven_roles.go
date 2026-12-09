@@ -31,6 +31,10 @@ type ProvenRolesContext struct {
 	// ActorRoles is the subject actor's global role set in record form (lower case); empty when the proof shows the actor holds none.
 	ActorRoles  []string
 	ActorProven bool
+	// ActorEmergency is the subject actor's emergency bindings as the same verified RoleRecordProof commits to them
+	// (evidence.RoleRecordLeaf.Emergency, infrix-core L3042, 2c-28dv); actor::emergency_admin() answers through ResolveActorEmergencyAdmin over
+	// them only when ActorProven is set, and refuses otherwise (ErrEmergencyNotProven).
+	ActorEmergency []EmergencyBinding
 	// ProvenPages are the key pages (URL, lower case) the bundle proves under the verifier's pin (its verified KeyPageProofs and
 	// OperandPageProofs), each with its proven entries: actor::has_key answers through ResolveActorHasKey from the proven entries (a key absent
 	// from a proven page is a proven false).
@@ -56,6 +60,12 @@ func (c *ProvenRolesContext) ResolveOperand(source OperandSource, args []string)
 			}
 		}
 		return TruthOperand(false), nil
+	}
+	if source == OpActorEmergencyAdmin {
+		if !c.ActorProven {
+			return nil, fmt.Errorf("operand %s for actor %q: %w", OperandSourceName(source), c.Subject.Actor, ErrEmergencyNotProven)
+		}
+		return ResolveActorEmergencyAdmin(c.ActorEmergency, c.Subject.Contract, args)
 	}
 	if source == OpActorHasKey {
 		return ResolveActorHasKey(ProvenKeyPage(c.ProvenPages, c.ProvenBooks), c.Subject.Actor, args)

@@ -196,6 +196,11 @@ const (
 	// the VERIFIED actor with the roles the governed role registry says it holds and the access catalog in force, allows that action on that resource. It is the one
 	// way the governed policy path asks the access controller (B.AUTH.ACCESSCONTROLLER.WIRED): the controller is not a second decision point beside policy.
 	OpAccessAllowed // access::allowed(resource, action) -> bool (1.0/0.0)
+
+	// Emergency override operand (appended, so no earlier operand's value shifts; infrix-core L3042, 2c-28dv). actor::emergency_admin() is true
+	// when the actor holds a REVIEWED, in-force emergency_admin emergency binding whose scope covers the evaluation's scope::contract
+	// (EmergencyAdminCovers): the seeded emergency override rule in content form. IsAuthorizationOperand includes it explicitly.
+	OpActorEmergencyAdmin // actor::emergency_admin() -> bool (1.0/0.0)
 )
 
 // operandNameMapForRegistry is the canonical operand → name lookup.
@@ -282,6 +287,7 @@ var operandNameMapForRegistry = map[OperandSource]string{
 	OpEscrowDeadlineSeconds:     "escrow::deadline_seconds",
 	OpAnchorForced:              "anchor::forced",
 	OpAccessAllowed:             "access::allowed",
+	OpActorEmergencyAdmin:       "actor::emergency_admin",
 }
 
 // OperandNames returns the canonical operand -> name table (the map itself, shared with the node's operand registry; callers must not
@@ -392,6 +398,7 @@ func OperandSourceName(s OperandSource) string {
 		OpEscrowDeadlineSeconds:     "escrow::deadline_seconds",
 		OpAnchorForced:              "anchor::forced",
 		OpAccessAllowed:             "access::allowed",
+		OpActorEmergencyAdmin:       "actor::emergency_admin",
 	}
 	if n, ok := names[s]; ok {
 		return n
@@ -401,7 +408,7 @@ func OperandSourceName(s OperandSource) string {
 
 // IsAuthorizationOperand returns true if the operand is an authorization check.
 func IsAuthorizationOperand(s OperandSource) bool {
-	return s >= OpActorIdentity && s <= OpTimeConsensus
+	return (s >= OpActorIdentity && s <= OpTimeConsensus) || s == OpActorEmergencyAdmin
 }
 
 // IsApprovalOperand returns true if the operand is an approval check.
@@ -723,6 +730,8 @@ func ResolveOperandSource(namespace, funcName string) (OperandSource, bool) {
 		"anchor::forced":          OpAnchorForced,
 		// Access (B.AUTH.ACCESSCONTROLLER.WIRED)
 		"access::allowed": OpAccessAllowed,
+		// Emergency override (L3042, 2c-28dv)
+		"actor::emergency_admin": OpActorEmergencyAdmin,
 	}
 	s, ok := sources[key]
 	return s, ok
