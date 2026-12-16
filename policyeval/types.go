@@ -201,6 +201,14 @@ const (
 	// when the actor holds a REVIEWED, in-force emergency_admin emergency binding whose scope covers the evaluation's scope::contract
 	// (EmergencyAdminCovers): the seeded emergency override rule in content form. IsAuthorizationOperand includes it explicitly.
 	OpActorEmergencyAdmin // actor::emergency_admin() -> bool (1.0/0.0)
+
+	// Genome version gate operand (appended, so no earlier operand's value shifts; infrix-core L3514, 2c-28ff). genome::version_below("component",
+	// "minVersion") is true when the evaluation's target contract (scope::contract) carries the component at a version below minVersion by
+	// SemverLess (major.minor.patch, numerically: "1.10.0" is not below "1.2.0"), false when it is at or above it or does not carry the
+	// component. A version that is not semver, a minVersion that is not semver or an evaluation with no target contract is unresolved, so a
+	// deny rule over it fails closed. The governed genome version gate in content form: the minimum is a literal of the condition, so the
+	// hash the approvers sign covers it.
+	OpGenomeVersionBelow // genome::version_below(componentID, minVersion) -> bool (1.0/0.0)
 )
 
 // operandNameMapForRegistry is the canonical operand → name lookup.
@@ -288,6 +296,7 @@ var operandNameMapForRegistry = map[OperandSource]string{
 	OpAnchorForced:              "anchor::forced",
 	OpAccessAllowed:             "access::allowed",
 	OpActorEmergencyAdmin:       "actor::emergency_admin",
+	OpGenomeVersionBelow:        "genome::version_below",
 }
 
 // OperandNames returns the canonical operand -> name table (the map itself, shared with the node's operand registry; callers must not
@@ -399,6 +408,7 @@ func OperandSourceName(s OperandSource) string {
 		OpAnchorForced:              "anchor::forced",
 		OpAccessAllowed:             "access::allowed",
 		OpActorEmergencyAdmin:       "actor::emergency_admin",
+		OpGenomeVersionBelow:        "genome::version_below",
 	}
 	if n, ok := names[s]; ok {
 		return n
@@ -732,6 +742,8 @@ func ResolveOperandSource(namespace, funcName string) (OperandSource, bool) {
 		"access::allowed": OpAccessAllowed,
 		// Emergency override (L3042, 2c-28dv)
 		"actor::emergency_admin": OpActorEmergencyAdmin,
+		// Genome version gate (L3514, 2c-28ff)
+		"genome::version_below": OpGenomeVersionBelow,
 	}
 	s, ok := sources[key]
 	return s, ok
