@@ -23,6 +23,8 @@ const (
 	bundleHashLegacyVectorHex = "7f2ca5c50135c5a15ae690085360884cfdf92da0ad0e3fc54ac0055bbd968ba7"
 	bundleHashVectorJSON      = `{"id":"ev-vector","type":"evidence_bundle","intentId":"intent-vector","planId":"plan-vector","outcomeId":"outcome-vector","outcomeRecordId":"outcome-vector","chain":{"intentId":"intent-vector","links":null,"stateRoot":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"chainHash":[12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12],"createdAt":"2026-11-26T12:00:00Z"},"stateRoot":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"anchorStatus":"unanchored","planContentHash":[14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14],"anchorCandidateDigest":[10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10],"level":"anchored","policyDecisions":[{"timestamp":"2026-11-26T12:00:00Z","policyType":"intent:transfer","scopeKey":"acc://a.acme","decision":"allow","ruleId":"r1","auditMsg":"","blockHeight":9}],"approvalEvidence":[{"stageId":"s1","identity":"acc://a.acme","role":"approver","planHash":[11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11],"signedAt":"2026-11-26T12:00:00Z"}],"stepOutcomes":[{"stageId":"s1","plannedGas":1000,"actualGas":1000,"gasDrift":-0.1,"status":"success","outputHash":[13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13],"ghostStatusMatch":false,"gasConsumed":900,"gasByCategory":{"compute":250,"crypto":50,"storage":600}}],"bundleHash":[66,205,16,14,35,33,114,106,172,61,236,254,58,64,132,226,86,87,216,223,57,174,158,196,26,107,207,159,14,126,254,150],"chainVerified":false,"bundleHashRule":2,"outcomeDigest":[10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10],"sealedBlockHeight":4242,"state":"created","createdAt":"2026-11-26T12:00:00Z","updatedAt":"2026-11-26T12:00:00Z"}`
 	bundleHashVectorHex       = "42cd100e2321726aac3decfe3a4084e25657d8df39ae9ec41a6bcf9f0e7efe96"
+	// bundleHashMemberDigestsVectorHex is the same bundle sealed under rule 3 (brief 2c-28dc): bundleHashRule 3, each member through its digest.
+	bundleHashMemberDigestsVectorHex = "f1b4c62421252aa0819e15bd1d1e0536dc1bb585688afd0933718f8ae626f1dc"
 )
 
 func loadBundleHashVector(t *testing.T) *EvidenceBundle {
@@ -126,7 +128,7 @@ func TestTheBundleHashRuleIsSealedAndTheLegacyRuleIsKeptExactly(t *testing.T) {
 	if again, _ := legacy.ComputeBundleHash(); again != lh {
 		t.Fatal("the legacy rule changed: a bundle anchored under it would no longer recompute")
 	}
-	for _, rule := range []int{1, 3, -1} {
+	for _, rule := range []int{1, 4, -1} {
 		odd := loadBundleHashVector(t)
 		odd.BundleHashRule = rule
 		if _, err := odd.ComputeBundleHash(); err == nil {
@@ -139,8 +141,10 @@ func TestTheBundleHashRuleIsSealedAndTheLegacyRuleIsKeptExactly(t *testing.T) {
 	if err := fresh.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	if fresh.BundleHashRule != CurrentBundleHashRule || fresh.BundleHash != b.BundleHash {
-		t.Fatalf("Finalize sealed rule %d hash %x, want rule %d hash %x", fresh.BundleHashRule, fresh.BundleHash, CurrentBundleHashRule, b.BundleHash)
+	// Finalize seals a new bundle under rule 3 (brief 2c-28dc): the same bundle, its members sealed through their digests
+	if fresh.BundleHashRule != CurrentBundleHashRule || CurrentBundleHashRule != BundleHashRuleMemberDigests ||
+		hex.EncodeToString(fresh.BundleHash[:]) != bundleHashMemberDigestsVectorHex {
+		t.Fatalf("Finalize sealed rule %d hash %x, want rule %d hash %s", fresh.BundleHashRule, fresh.BundleHash, BundleHashRuleMemberDigests, bundleHashMemberDigestsVectorHex)
 	}
 	sealedLegacy := loadBundleHashVector(t)
 	sealedLegacy.BundleHash, sealedLegacy.BundleHashRule = lh, BundleHashRuleLegacy

@@ -434,6 +434,11 @@ func (pkg *PortableEvidencePackage) HasReplayCapsule() bool {
 // PlanHash that doesn't match OutcomeDigest is rejected — the package
 // claims a plan hash that the bundle cannot prove.
 func verifyPortablePlanHashBinding(pkg *PortableEvidencePackage, embedded *EvidenceBundle) error {
+	// a disclosure tier withheld the approvals (redaction.go, brief 2c-28dc): their redacted form is not the content sealed, so it binds
+	// nothing; the verifier reports the plan hash binding as not checked and claims nothing of the plan hash
+	if _, withheld := embedded.Withholds(MemberApprovalEvidence); withheld {
+		return nil
+	}
 	var nonZeroEntries int
 	for _, ae := range embedded.ApprovalEvidence {
 		if ae.PlanHash == [32]byte{} {

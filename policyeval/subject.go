@@ -13,12 +13,19 @@ import "fmt"
 // body), and the verifier re-runs a bundle's policies over the Subject the bundle commits to.
 //
 // Amount is nil when the goal states none; scope::amount then cannot be evaluated.
+//
+// GoalType, AssetCount and ConstraintCount are the intent's own facts (infrix-core L3328): its goal's type, the assets the goal names (source
+// and target) and the constraints it sets, answered for intent::goal_type, intent::asset_count and intent::constraint_count. A subject that
+// carries none of them (one decided before they were carried) refuses those operands by name, never answers them 0.
 type Subject struct {
-	Actor       string
-	Contract    string
-	Function    string
-	BlockHeight uint64
-	Amount      *float64
+	Actor           string
+	Contract        string
+	Function        string
+	BlockHeight     uint64
+	Amount          *float64
+	GoalType        string
+	AssetCount      *uint64
+	ConstraintCount *uint64
 }
 
 // Resolve answers the operands a Subject carries. handled is false for every other operand; the caller decides what that operand is
@@ -38,6 +45,20 @@ func (s *Subject) Resolve(source OperandSource, _ []string) (value any, handled 
 			return nil, true, fmt.Errorf("%s: this goal states no amount (customParams.amount or a source asset amount)", OperandSourceName(source))
 		}
 		return *s.Amount, true, nil
+	case OpIntentGoalType:
+		if s.GoalType == "" {
+			return nil, true, fmt.Errorf("%s: the policy subject carries no goal type", OperandSourceName(source))
+		}
+		return s.GoalType, true, nil
+	case OpIntentAssetCount, OpIntentConstraintCount:
+		c := s.AssetCount
+		if source == OpIntentConstraintCount {
+			c = s.ConstraintCount
+		}
+		if c == nil {
+			return nil, true, fmt.Errorf("%s: the policy subject does not carry it", OperandSourceName(source))
+		}
+		return float64(*c), true, nil
 	default:
 		return nil, false, nil
 	}
